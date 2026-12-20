@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SlipNote — สลิปโน้ต | อ่านบิลและบันทึกค่าใช้จ่ายส่วนตัว</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tesseract.js v5 CDN (ทำงานฝั่งเบราว์เซอร์ 100% ไม่ใช้ API) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Sarabun', sans-serif;
+    }
+    .drop-zone-active {
+      border-color: #2563eb !important;
+      background-color: #eff6ff !important;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <div class="max-w-6xl mx-auto px-4 py-6 sm:py-10">
+    <!-- Header -->
+    <header class="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-bold text-slate-900">
+          SlipNote <span class="text-blue-600 font-semibold">— สลิปโน้ต</span>
+        </h1>
+        <p class="text-slate-600 text-sm sm:text-base mt-1">
+          อ่านข้อความภาษาไทยและอังกฤษด้วย Tesseract.js ในเบราว์เซอร์ 100% ไม่ต่อ API ข้อมูลเก็บไว้ในเครื่องของคุณ
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button id="exportCsvBtn" class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2 rounded-lg text-sm shadow-sm transition">
+          ส่งออก CSV (เปิดใน Excel)
+        </button>
+        <button id="clearAllBtn" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium px-4 py-2 rounded-lg text-sm transition">
+          ล้างข้อมูลทั้งหมด
+        </button>
+      </div>
+    </header>
+
+    <!-- Summary Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-sm text-slate-500">ยอดใช้จ่ายรวมทั้งหมด</p>
+        <p id="totalAmountDisplay" class="text-2xl font-bold text-slate-900 mt-1">0.00 บาท</p>
+      </div>
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-sm text-slate-500">จำนวนรายการที่บันทึก</p>
+        <p id="totalCountDisplay" class="text-2xl font-bold text-blue-600 mt-1">0 รายการ</p>
+      </div>
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-sm text-slate-500">หมวดหมู่ที่ใช้จ่ายสูงสุด</p>
+        <p id="topCategoryDisplay" class="text-2xl font-bold text-emerald-600 mt-1">-</p>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-8">
+      <!-- Left: Upload & OCR Processing -->
+      <div class="lg:col-span-5 bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col">
+        <h2 class="text-lg font-semibold text-slate-900 mb-3">1. อัปโหลดรูปบิล / ใบเสร็จ</h2>
+
+        <div id="dropZone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-blue-400 transition bg-slate-50">
+          <input type="file" id="imageInput" accept="image/*" class="hidden" />
+          <p class="text-slate-700 font-medium">คลิกเพื่อเลือกรูป หรือลากไฟล์รูปบิลมาวางที่นี่</p>
+          <p class="text-xs text-slate-500 mt-1">รองรับ JPG, PNG, WEBP (ถ่ายชัดๆ ตรงๆ จะอ่านได้แม่นยำขึ้น)</p>
+        </div>
+
+        <!-- Image Preview -->
+        <div id="previewContainer" class="mt-4 hidden">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-medium text-slate-600" id="fileNameLabel">ตัวอย่างรูปภาพ</span>
+            <button id="removeImageBtn" class="text-xs text-rose-600 hover:underline">ลบรูป</button>
+          </div>
+          <div class="border border-slate-200 rounded-lg overflow-hidden bg-slate-100 max-h-64 flex items-center justify-center">
+            <img id="imagePreview" src="" alt="Receipt Preview" class="max-h-64 object-contain" />
+          </div>
+        </div>
+
+        <!-- Language Selector & Preprocess Option -->
+        <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div>
+            <label for="ocrLang" class="block text-slate-600 mb-1">ภาษาในบิล</label>
+            <select id="ocrLang" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="tha+eng" selected>ไทย + อังกฤษ (แนะนำ)</option>
+              <option value="tha">ภาษาไทยเท่านั้น</option>
+              <option value="eng">ภาษาอังกฤษเท่านั้น</option>
+            </select>
+          </div>
+          <div class="flex items-end pb-2">
+            <label class="flex items-center gap-2 cursor-pointer text-slate-700">
+              <input type="checkbox" id="enhanceImage" checked class="rounded text-blue-600 focus:ring-blue-500" />
+              <span>ปรับภาพขาว-ดำคมชัดก่อนอ่าน</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Action Button -->
+        <button id="scanBtn" disabled class="mt-4 w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold py-2.5 px-4 rounded-lg shadow-sm transition">
+          เริ่มอ่านข้อความจากบิล (OCR)
+        </button>
+
+        <!-- Progress Bar -->
+        <div id="progressContainer" class="mt-4 hidden">
+          <div class="flex justify-between text-xs text-slate-600 mb-1">
+            <span id="statusText">กำลังเตรียมเครื่องมือ OCR...</span>
+            <span id="progressPercent">0%</span>
+          </div>
+          <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+            <div id="progressBar" class="bg-blue-600 h-2.5 rounded-full transition-all duration-200" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Hidden Canvas for Image Preprocessing -->
+        <canvas id="preprocessCanvas" class="hidden"></canvas>
+      </div>
+
+      <!-- Right: Form & Raw Text -->
+      <div class="lg:col-span-7 bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+        <h2 class="text-lg font-semibold text-slate-900 mb-3">2. ตรวจสอบและบันทึกข้อมูล</h2>
+
+        <form id="expenseForm" class="space-y-4">
+          <input type="hidden" id="editingId" value="" />
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="dateInput" class="block text-sm font-medium text-slate-700 mb-1">วันที่</label>
+              <input type="date" id="dateInput" required class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="amountInput" class="block text-sm font-medium text-slate-700 mb-1">ยอดเงินสุทธิ (บาท)</label>
+              <input type="number" step="0.01" min="0" id="amountInput" required placeholder="0.00" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="merchantInput" class="block text-sm font-medium text-slate-700 mb-1">ร้านค้า / สถานที่</label>
+              <input type="text" id="merchantInput" placeholder="เช่น 7-Eleven, Cafe Amazon" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label for="categoryInput" class="block text-sm font-medium text-slate-700 mb-1">หมวดหมู่</label>
+              <select id="categoryInput" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="อาหารและเครื่องดื่ม">อาหารและเครื่องดื่ม</option>
+                <option value="เดินทาง">เดินทาง</option>
+                <option value="ของใช้ในบ้าน">ของใช้ในบ้าน</option>
+                <option value="ช้อปปิ้ง">ช้อปปิ้ง</option>
+                <option value="สุขภาพ">สุขภาพ</option>
+                <option value="บันเทิง">บันเทิง</option>
+                <option value="อื่นๆ">อื่นๆ</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="paymentInput" class="block text-sm font-medium text-slate-700 mb-1">ช่องทางชำระเงิน</label>
+              <select id="paymentInput" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="สแกน QR / โอน">สแกน QR / โอน</option>
+                <option value="เงินสด">เงินสด</option>
+                <option value="บัตรเครดิต">บัตรเครดิต</option>
+                <option value="TrueMoney / วอลเล็ต">TrueMoney / วอลเล็ต</option>
+                <option value="ไม่ระบุ">ไม่ระบุ</option>
+              </select>
+            </div>
+            <div>
+              <label for="noteInput" class="block text-sm font-medium text-slate-700 mb-1">รายการสำคัญ / หมายเหตุ</label>
+              <input type="text" id="noteInput" placeholder="สรุปสั้นๆ ว่าซื้ออะไร" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="rawTextInput" class="block text-sm font-medium text-slate-700">ข้อความที่ถอดได้จากบิล (Raw Text)</label>
+              <button type="button" id="copyRawTextBtn" class="text-xs text-blue-600 hover:underline">คัดลอกข้อความ</button>
+            </div>
+            <textarea id="rawTextInput" rows="4" placeholder="ข้อความที่อ่านได้จากบิลจะแสดงที่นี่..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+          </div>
+
+          <div class="flex flex-wrap gap-2 pt-2">
+            <button type="submit" id="saveBtn" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-5 py-2.5 rounded-lg shadow-sm transition">
+              บันทึกรายการ
+            </button>
+            <button type="button" id="resetFormBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium px-4 py-2.5 rounded-lg transition">
+              ล้างฟอร์ม
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Expense History Table -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <h2 class="text-lg font-semibold text-slate-900">รายการค่าใช้จ่ายที่บันทึกไว้</h2>
+        <div class="flex flex-wrap gap-2">
+          <input type="text" id="searchInput" placeholder="ค้นหาร้านค้า / รายการ..." class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <select id="filterCategory" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">ทุกหมวดหมู่</option>
+            <option value="อาหารและเครื่องดื่ม">อาหารและเครื่องดื่ม</option>
+            <option value="เดินทาง">เดินทาง</option>
+            <option value="ของใช้ในบ้าน">ของใช้ในบ้าน</option>
+            <option value="ช้อปปิ้ง">ช้อปปิ้ง</option>
+            <option value="สุขภาพ">สุขภาพ</option>
+            <option value="บันเทิง">บันเทิง</option>
+            <option value="อื่นๆ">อื่นๆ</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+            <tr>
+              <th class="py-3 px-4 font-semibold">วันที่</th>
+              <th class="py-3 px-4 font-semibold">ร้านค้า / รายการ</th>
+              <th class="py-3 px-4 font-semibold">หมวดหมู่</th>
+              <th class="py-3 px-4 font-semibold">ช่องทางชำระ</th>
+              <th class="py-3 px-4 font-semibold text-right">ยอดเงิน (บาท)</th>
+              <th class="py-3 px-4 font-semibold text-center">จัดการ</th>
+            </tr>
+          </thead>
+          <tbody id="expenseTableBody" class="divide-y divide-slate-100">
+            <!-- Rendered by JS -->
+          </tbody>
+        </table>
+      </div>
+      <div id="emptyState" class="p-10 text-center text-slate-500 hidden">
+        ยังไม่มีรายการค่าใช้จ่ายที่บันทึกไว้ ลองอัปโหลดรูปบิลหรือกรอกข้อมูลด้านบนได้เลยครับ
+      </div>
+    </section>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white px-4 py-2.5 rounded-lg shadow-lg text-sm opacity-0 pointer-events-none transition-opacity duration-300 z-50">
+    แจ้งเตือน
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. State & Constants
+    // =========================================================================
+    const STORAGE_KEY = "slipnote_expenses_v1";
+    let expenses = [];
+    let currentImageFile = null;
+    let currentImageDataUrl = "";
+
+    // =========================================================================
+    // 2. DOM Elements
+    // =========================================================================
+    const dropZone = document.getElementById("dropZone");
+    const imageInput = document.getElementById("imageInput");
+    const previewContainer = document.getElementById("previewContainer");
+    const imagePreview = document.getElementById("imagePreview");
+    const fileNameLabel = document.getElementById("fileNameLabel");
+    const removeImageBtn = document.getElementById("removeImageBtn");
+    const ocrLang = document.getElementById("ocrLang");
+    const enhanceImage = document.getElementById("enhanceImage");
+    const scanBtn = document.getElementById("scanBtn");
+    const progressContainer = document.getElementById("progressContainer");
+    const statusText = document.getElementById("statusText");
+    const progressPercent = document.getElementById("progressPercent");
+    const progressBar = document.getElementById("progressBar");
+    const preprocessCanvas = document.getElementById("preprocessCanvas");
+
+    const expenseForm = document.getElementById("expenseForm");
+    const editingIdInput = document.getElementById("editingId");
+    const dateInput = document.getElementById("dateInput");
+    const amountInput = document.getElementById("amountInput");
+    const merchantInput = document.getElementById("merchantInput");
+    const categoryInput = document.getElementById("categoryInput");
+    const paymentInput = document.getElementById("paymentInput");
+    const noteInput = document.getElementById("noteInput");
+    const rawTextInput = document.getElementById("rawTextInput");
+    const copyRawTextBtn = document.getElementById("copyRawTextBtn");
+    const saveBtn = document.getElementById("saveBtn");
+    const resetFormBtn = document.getElementById("resetFormBtn");
+
+    const searchInput = document.getElementById("searchInput");
+    const filterCategory = document.getElementById("filterCategory");
+    const expenseTableBody = document.getElementById("expenseTableBody");
+    const emptyState = document.getElementById("emptyState");
+
+    const totalAmountDisplay = document.getElementById("totalAmountDisplay");
+    const totalCountDisplay = document.getElementById("totalCountDisplay");
+    const topCategoryDisplay = document.getElementById("topCategoryDisplay");
+
+    const exportCsvBtn = document.getElementById("exportCsvBtn");
+    const clearAllBtn = document.getElementById("clearAllBtn");
+    const toast = document.getElementById("toast");
+
+    // =========================================================================
+    // 3. Utility Functions
+    // =========================================================================
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.remove("opacity-0", "pointer-events-none");
+      toast.classList.add("opacity-100");
+      setTimeout(() => {
+        toast.classList.remove("opacity-100");
+        toast.classList.add("opacity-0", "pointer-events-none");
+      }, 2600);
+    }
+
+    function getTodayISO() {
+      const now = new Date();
+      const offset = now.getTimezoneOffset() * 60000;
+      return new Date(now.getTime() - offset).toISOString().split("T")[0];
+    }
+
+    function formatCurrency(num) {
+      return Number(num || 0).toLocaleString("th-TH", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = text || "";
+      return div.innerHTML;
+    }
+
+    function saveToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
+      } catch (e) {
+        console.error("Failed to save to localStorage:", e);
+        showToast("ไม่สามารถบันทึกลง LocalStorage ได้ (พื้นที่อาจเต็ม)");
+      }
+    }
+
+    function loadFromStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        expenses = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(expenses)) expenses = [];
+      } catch (e) {
+        console.error("Failed to load from localStorage:", e);
+        expenses = [];
+      }
+    }
+
+    // =========================================================================
+    // 4. Image Handling & Preprocessing
+    // =========================================================================
+    function handleSelectedFile(file) {
+      if (!file || !file.type.startsWith("image/")) {
+        showToast("กรุณาเลือกไฟล์รูปภาพเท่านั้น (.jpg, .png, .webp)");
+        return;
+      }
+      currentImageFile = file;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        currentImageDataUrl = e.target.result;
+        imagePreview.src = currentImageDataUrl;
+        fileNameLabel.textContent = file.name;
+        previewContainer.classList.remove("hidden");
+        scanBtn.disabled = false;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearSelectedImage() {
+      currentImageFile = null;
+      currentImageDataUrl = "";
+      imageInput.value = "";
+      imagePreview.src = "";
+      previewContainer.classList.add("hidden");
+      scanBtn.disabled = true;
+      progressContainer.classList.add("hidden");
+    }
+
+    function preprocessImageForOCR(dataUrl) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const ctx = preprocessCanvas.getContext("2d");
+          const scale = img.width < 1200 ? 1.5 : 1.0;
+          preprocessCanvas.width = Math.round(img.width * scale);
+          preprocessCanvas.height = Math.round(img.height * scale);
+          ctx.drawImage(img, 0, 0, preprocessCanvas.width, preprocessCanvas.height);
+
+          const imageData = ctx.getImageData(0, 0, preprocessCanvas.width, preprocessCanvas.height);
+          const data = imageData.data;
+
+          const contrast = 1.45;
+          const intercept = 128 * (1 - contrast);
+
+          for (let i = 0; i < data.length; i += 4) {
+            const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            let enhanced = gray * contrast + intercept;
+            enhanced = Math.max(0, Math.min(255, enhanced));
+            data[i] = enhanced;
+            data[i + 1] = enhanced;
+            data[i + 2] = enhanced;
+          }
+
+          ctx.putImageData(imageData, 0, 0);
+          resolve(preprocessCanvas.toDataURL("image/png"));
+        };
+        img.src = dataUrl;
+      });
+    }
+
+    // =========================================================================
+    // 5. OCR Extraction Logic (Date, Total Amount, Merchant, Category, Payment)
+    // =========================================================================
+    function parseReceiptText(text) {
+      const normalized = text.replace(/\r/g, "");
+      const lines = normalized.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+      const lower = normalized.toLowerCase();
+
+      // 1) Extract Date (DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD, รวมถึง พ.ศ.)
+      let extractedDate = getTodayISO();
+      const dateMatchDMY = normalized.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+      const dateMatchYMD = normalized.match(/\b(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})\b/);
+
+      if (dateMatchYMD) {
+        let y = parseInt(dateMatchYMD[1], 10);
+        if (y > 2400) y -= 543;
+        const m = String(parseInt(dateMatchYMD[2], 10)).padStart(2, "0");
+        const d = String(parseInt(dateMatchYMD[3], 10)).padStart(2, "0");
+        if (parseInt(m, 10) >= 1 && parseInt(m, 10) <= 12 && parseInt(d, 10) >= 1 && parseInt(d, 10) <= 31) {
+          extractedDate = `${y}-${m}-${d}`;
+        }
+      } else if (dateMatchDMY) {
+        const d = String(parseInt(dateMatchDMY[1], 10)).padStart(2, "0");
+        const m = String(parseInt(dateMatchDMY[2], 10)).padStart(2, "0");
+        let y = parseInt(dateMatchDMY[3], 10);
+        if (y < 100) {
+          y = y > 50 ? 2500 + y - 543 : 2000 + y;
+        } else if (y > 2400) {
+          y -= 543;
+        }
+        if (parseInt(m, 10) >= 1 && parseInt(m, 10) <= 12 && parseInt(d, 10) >= 1 && parseInt(d, 10) <= 31) {
+          extractedDate = `${y}-${m}-${d}`;
+        }
+      }
+
+      // 2) Extract Total Amount
+      let extractedAmount = "";
+      const keywordRegex = /(?:ยอดสุทธิ|รวมสุทธิ|รวมทั้งสิ้น|รวมเงิน|จำนวนเงินสุทธิ|รวม|net\s*total|grand\s*total|total\s*amount|total|amount)[^\d\n]{0,20}([\d,]+\.\d{2})/gi;
+      let match;
+      const keywordMatches = [];
+      while ((match = keywordRegex.exec(normalized)) !== null) {
+        const val = parseFloat(match[1].replace(/,/g, ""));
+        if (!isNaN(val) && val > 0) {
+          keywordMatches.push(val);
+        }
+      }
+
+      if (keywordMatches.length > 0) {
+        extractedAmount = keywordMatches[keywordMatches.length - 1].toFixed(2);
+      } else {
+        const allNums = normalized.match(/\b\d{1,3}(?:,\d{3})*\.\d{2}\b|\b\d+\.\d{2}\b/g) || [];
+        const parsedNums = allNums
+          .map((n) => parseFloat(n.replace(/,/g, "")))
+          .filter((n) => !isNaN(n) && n > 0 && n < 1000000);
+        if (parsedNums.length > 0) {
+          extractedAmount = Math.max(...parsedNums).toFixed(2);
+        }
+      }
+
+      // 3) Guess Merchant
+      let extractedMerchant = "";
+      for (const line of lines.slice(0, 5)) {
+        if (line.length >= 3 && !/^\d+$/.test(line) && !line.toLowerCase().includes("tax invoice")) {
+          extractedMerchant = line.substring(0, 60);
+          break;
+        }
+      }
+
+      // 4) Guess Category
+      let extractedCategory = "อื่นๆ";
+      if (/(7-eleven|seven|cp all|cafe|coffee|amazon|starbucks|อาหาร|กาแฟ|เครื่องดื่ม|restaurant|food|ก๋วยเตี๋ยว|ข้าว|bakery)/.test(lower)) {
+        extractedCategory = "อาหารและเครื่องดื่ม";
+      } else if (/(ptt|bangchak|shell|caltex|grab|bolt|bts|mrt|ทางด่วน|น้ำมัน|gas|fuel|parking|ที่จอดรถ)/.test(lower)) {
+        extractedCategory = "เดินทาง";
+      } else if (/(lotus|big\s*c|tops|makro|homepro|ikea|global\s*house|ของใช้|ซุปเปอร์)/.test(lower)) {
+        extractedCategory = "ของใช้ในบ้าน";
+      } else if (/(shopee|lazada|uniqlo|h&m|zara|central|robinson|เสื้อผ้า|ช้อปปิ้ง)/.test(lower)) {
+        extractedCategory = "ช้อปปิ้ง";
+      } else if (/(boots|watsons|pharmacy|hospital|clinic|โรงพยาบาล|คลินิก|ร้านขายยา|ยา)/.test(lower)) {
+        extractedCategory = "สุขภาพ";
+      } else if (/(major|sf\s*cinema|netflix|spotify|youtube|movie|ตั๋วหนัง)/.test(lower)) {
+        extractedCategory = "บันเทิง";
+      }
+
+      // 5) Guess Payment Method
+      let extractedPayment = "ไม่ระบุ";
+      if (/(promptpay|พร้อมเพย์|qr|โอน|transfer|mobile\s*banking|k\s*plus|scb)/.test(lower)) {
+        extractedPayment = "สแกน QR / โอน";
+      } else if (/(truemoney|true\s*money|wallet|วอลเล็ต)/.test(lower)) {
+        extractedPayment = "TrueMoney / วอลเล็ต";
+      } else if (/(visa|mastercard|jcb|credit|บัตรเครดิต|debit)/.test(lower)) {
+        extractedPayment = "บัตรเครดิต";
+      } else if (/(cash|เงินสด|เงินทอน|change)/.test(lower)) {
+        extractedPayment = "เงินสด";
+      }
+
+      return {
+        date: extractedDate,
+        amount: extractedAmount,
+        merchant: extractedMerchant,
+        category: extractedCategory,
+        payment: extractedPayment
+      };
+    }
+
+    async function runOCR() {
+      if (!currentImageDataUrl) return;
+
+      scanBtn.disabled = true;
+      progressContainer.classList.remove("hidden");
+      statusText.textContent = "กำลังเตรียมรูปภาพ...";
+      progressPercent.textContent = "0%";
+      progressBar.style.width = "0%";
+
+      try {
+        const sourceImage = enhanceImage.checked
+          ? await preprocessImageForOCR(currentImageDataUrl)
+          : currentImageDataUrl;
+
+        const selectedLang = ocrLang.value;
+        statusText.textContent = "กำลังโหลดโมเดลภาษาและอ่านข้อความ...";
+
+        const result = await Tesseract.recognize(sourceImage, selectedLang, {
+          logger: (m) => {
+            if (m.status) {
+              statusText.textContent = m.status;
+            }
+            if (typeof m.progress === "number") {
+              const pct = Math.round(m.progress * 100);
+              progressPercent.textContent = `${pct}%`;
+              progressBar.style.width = `${pct}%`;
+            }
+          }
+        });
+
+        const text = (result.data && result.data.text) ? result.data.text.trim() : "";
+        rawTextInput.value = text;
+
+        if (!text) {
+          showToast("อ่านข้อความไม่ได้ ลองปรับแสงหรือถ่ายให้ชัดขึ้นครับ");
+        } else {
+          const parsed = parseReceiptText(text);
+          dateInput.value = parsed.date;
+          if (parsed.amount) amountInput.value = parsed.amount;
+          if (parsed.merchant) merchantInput.value = parsed.merchant;
+          categoryInput.value = parsed.category;
+          paymentInput.value = parsed.payment;
+          showToast("อ่านบิลเสร็จเรียบร้อย กรุณาตรวจสอบข้อมูลก่อนกดบันทึก");
+        }
+      } catch (err) {
+        console.error("OCR Error:", err);
+        showToast("เกิดข้อผิดพลาดในการอ่านบิล กรุณาลองใหม่อีกครั้ง");
+      } finally {
+        scanBtn.disabled = false;
+      }
+    }
+
+    // =========================================================================
+    // 6. CRUD & Render Functions
+    // =========================================================================
+    function resetForm() {
+      editingIdInput.value = "";
+      dateInput.value = getTodayISO();
+      amountInput.value = "";
+      merchantInput.value = "";
+      categoryInput.value = "อาหารและเครื่องดื่ม";
+      paymentInput.value = "สแกน QR / โอน";
+      noteInput.value = "";
+      rawTextInput.value = "";
+      saveBtn.textContent = "บันทึกรายการ";
+    }
+
+    function updateSummary() {
+      const total = expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      totalAmountDisplay.textContent = `${formatCurrency(total)} บาท`;
+      totalCountDisplay.textContent = `${expenses.length} รายการ`;
+
+      if (expenses.length === 0) {
+        topCategoryDisplay.textContent = "-";
+        return;
+      }
+
+      const byCat = {};
+      expenses.forEach((item) => {
+        byCat[item.category] = (byCat[item.category] || 0) + Number(item.amount || 0);
+      });
+
+      let topCat = "-";
+      let maxVal = -1;
+      for (const [cat, val] of Object.entries(byCat)) {
+        if (val > maxVal) {
+          maxVal = val;
+          topCat = cat;
+        }
+      }
+      topCategoryDisplay.textContent = topCat;
+    }
+
+    function renderTable() {
+      const query = searchInput.value.trim().toLowerCase();
+      const catFilter = filterCategory.value;
+
+      const filtered = expenses.filter((item) => {
+        const matchCat = catFilter === "ALL" || item.category === catFilter;
+        const matchText =
+          !query ||
+          (item.merchant || "").toLowerCase().includes(query) ||
+          (item.note || "").toLowerCase().includes(query) ||
+          (item.rawText || "").toLowerCase().includes(query);
+        return matchCat && matchText;
+      });
+
+      filtered.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.createdAt - a.createdAt);
+
+      expenseTableBody.innerHTML = "";
+
+      if (filtered.length === 0) {
+        emptyState.classList.remove("hidden");
+        return;
+      }
+      emptyState.classList.add("hidden");
+
+      filtered.forEach((item) => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50 transition";
+
+        tr.innerHTML = `
+          <td class="py-3 px-4 whitespace-nowrap text-slate-700">${escapeHtml(item.date)}</td>
+          <td class="py-3 px-4">
+            <div class="font-medium text-slate-900">${escapeHtml(item.merchant || "-")}</div>
+            ${item.note ? `<div class="text-xs text-slate-500">${escapeHtml(item.note)}</div>` : ""}
+          </td>
+          <td class="py-3 px-4 whitespace-nowrap">
+            <span class="inline-block bg-slate-100 text-slate-700 text-xs font-medium px-2.5 py-1 rounded-full">
+              ${escapeHtml(item.category)}
+            </span>
+          </td>
+          <td class="py-3 px-4 whitespace-nowrap text-slate-600">${escapeHtml(item.payment)}</td>
+          <td class="py-3 px-4 whitespace-nowrap text-right font-semibold text-slate-900">${formatCurrency(item.amount)}</td>
+          <td class="py-3 px-4 whitespace-nowrap text-center">
+            <button data-action="edit" data-id="${escapeHtml(item.id)}" class="text-blue-600 hover:underline text-xs font-medium mr-2">แก้ไข</button>
+            <button data-action="delete" data-id="${escapeHtml(item.id)}" class="text-rose-600 hover:underline text-xs font-medium">ลบ</button>
+          </td>
+        `;
+        expenseTableBody.appendChild(tr);
+      });
+    }
+
+    function exportToCSV() {
+      if (expenses.length === 0) {
+        showToast("ยังไม่มีข้อมูลสำหรับส่งออก CSV");
+        return;
+      }
+
+      const headers = ["วันที่", "ร้านค้า", "หมวดหมู่", "รายการ/หมายเหตุ", "ยอดเงินสุทธิ (บาท)", "ช่องทางชำระเงิน", "ข้อความจากบิล"];
+      const escapeCsvField = (val) => {
+        const str = String(val ?? "").replace(/\r?\n/g, " ");
+        return `"${str.replace(/"/g, '""')}"`;
+      };
+
+      const rows = expenses.map((item) => [
+        escapeCsvField(item.date),
+        escapeCsvField(item.merchant),
+        escapeCsvField(item.category),
+        escapeCsvField(item.note),
+        Number(item.amount || 0).toFixed(2),
+        escapeCsvField(item.payment),
+        escapeCsvField(item.rawText)
+      ].join(","));
+
+      const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `slipnote_expenses_${getTodayISO()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว");
+    }
+
+    // =========================================================================
+    // 7. Event Listeners
+    // =========================================================================
+    dropZone.addEventListener("click", () => imageInput.click());
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("drop-zone-active");
+    });
+
+    dropZone.addEventListener("dragleave", () => {
+      dropZone.classList.remove("drop-zone-active");
+    });
+
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("drop-zone-active");
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleSelectedFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    imageInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleSelectedFile(e.target.files[0]);
+      }
+    });
+
+    removeImageBtn.addEventListener("click", clearSelectedImage);
+    scanBtn.addEventListener("click", runOCR);
+
+    copyRawTextBtn.addEventListener("click", async () => {
+      if (!rawTextInput.value.trim()) return;
+      try {
+        await navigator.clipboard.writeText(rawTextInput.value);
+        showToast("คัดลอกข้อความเรียบร้อยแล้ว");
+      } catch (e) {
+        rawTextInput.select();
+        document.execCommand("copy");
+        showToast("คัดลอกข้อความเรียบร้อยแล้ว");
+      }
+    });
+
+    expenseForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const id = editingIdInput.value;
+      const entry = {
+        id: id || "exp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+        date: dateInput.value || getTodayISO(),
+        amount: parseFloat(amountInput.value || "0"),
+        merchant: merchantInput.value.trim(),
+        category: categoryInput.value,
+        payment: paymentInput.value,
+        note: noteInput.value.trim(),
+        rawText: rawTextInput.value.trim(),
+        createdAt: Date.now()
+      };
+
+      if (id) {
+        const idx = expenses.findIndex((item) => item.id === id);
+        if (idx !== -1) {
+          entry.createdAt = expenses[idx].createdAt;
+          expenses[idx] = entry;
+          showToast("อัปเดตรายการเรียบร้อยแล้ว");
+        }
+      } else {
+        expenses.push(entry);
+        showToast("บันทึกรายการใหม่เรียบร้อยแล้ว");
+      }
+
+      saveToStorage();
+      updateSummary();
+      renderTable();
+      resetForm();
+    });
+
+    resetFormBtn.addEventListener("click", resetForm);
+
+    expenseTableBody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+
+      if (action === "delete") {
+        if (confirm("ต้องการลบรายการนี้ใช่หรือไม่?")) {
+          expenses = expenses.filter((item) => item.id !== id);
+          saveToStorage();
+          updateSummary();
+          renderTable();
+          showToast("ลบรายการเรียบร้อยแล้ว");
+        }
+      } else if (action === "edit") {
+        const item = expenses.find((x) => x.id === id);
+        if (!item) return;
+        editingIdInput.value = item.id;
+        dateInput.value = item.date;
+        amountInput.value = Number(item.amount).toFixed(2);
+        merchantInput.value = item.merchant;
+        categoryInput.value = item.category;
+        paymentInput.value = item.payment;
+        noteInput.value = item.note;
+        rawTextInput.value = item.rawText;
+        saveBtn.textContent = "อัปเดตรายการ";
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+
+    searchInput.addEventListener("input", renderTable);
+    filterCategory.addEventListener("change", renderTable);
+    exportCsvBtn.addEventListener("click", exportToCSV);
+
+    clearAllBtn.addEventListener("click", () => {
+      if (expenses.length === 0) return;
+      if (confirm("ต้องการล้างข้อมูลค่าใช้จ่ายทั้งหมดในเครื่องใช่หรือไม่? (แนะนำให้ส่งออก CSV สำรองไว้ก่อน)")) {
+        expenses = [];
+        saveToStorage();
+        updateSummary();
+        renderTable();
+        showToast("ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว");
+      }
+    });
+
+    // =========================================================================
+    // 8. Initialize App
+    // =========================================================================
+    loadFromStorage();
+    dateInput.value = getTodayISO();
+    updateSummary();
+    renderTable();
+  </script>
+</body>
+</html>
